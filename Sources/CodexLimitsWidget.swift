@@ -15,10 +15,51 @@ struct LimitWindow {
     }
 }
 
+struct CreditSummary {
+    let balance: String?
+    let hasCredits: Bool?
+    let unlimited: Bool?
+    let availableResets: Int?
+
+    private static let balanceFormatter: NumberFormatter = {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.maximumFractionDigits = 0
+        formatter.roundingMode = .halfUp
+        formatter.usesGroupingSeparator = false
+        return formatter
+    }()
+
+    var balanceText: String {
+        if unlimited == true {
+            return "Unlimited"
+        }
+        if let balance, !balance.isEmpty {
+            let numericBalance = balance.filter { $0.isNumber || $0 == "." || $0 == "-" }
+            if let value = Decimal(string: numericBalance, locale: Locale(identifier: "en_US_POSIX")) {
+                return Self.balanceFormatter.string(from: NSDecimalNumber(decimal: value)) ?? balance
+            }
+            return balance
+        }
+        if hasCredits == false {
+            return "No credits"
+        }
+        return "Unavailable"
+    }
+
+    var resetCountText: String {
+        guard let availableResets else {
+            return "Unavailable"
+        }
+        return "\(availableResets)"
+    }
+}
+
 struct CodexLimits {
     let plan: String?
     let primary: LimitWindow?
     let secondary: LimitWindow?
+    let credits: CreditSummary?
     let updatedAt: Date
     let error: String?
 
@@ -33,6 +74,12 @@ struct CodexLimits {
             name: "weekly",
             usedPercent: 10,
             resetDate: Date().addingTimeInterval(6 * 24 * 60 * 60 + 8 * 60 * 60)
+        ),
+        credits: CreditSummary(
+            balance: "24.00",
+            hasCredits: true,
+            unlimited: false,
+            availableResets: 2
         ),
         updatedAt: Date(),
         error: nil
@@ -74,12 +121,13 @@ struct CodexLimitsReader {
             let codexPath = try findCodex()
             let result = try callCodexAppServer(codexPath: codexPath)
             let bucket = pickCodexBucket(from: result)
-            return parseLimits(from: bucket)
+            return parseLimits(from: bucket, result: result)
         } catch {
             return CodexLimits(
                 plan: nil,
                 primary: nil,
                 secondary: nil,
+                credits: nil,
                 updatedAt: Date(),
                 error: String(describing: error)
             )
@@ -135,7 +183,7 @@ struct CodexLimitsReader {
             "params": [
                 "clientInfo": [
                     "name": "codex-limits-widget",
-                    "version": "0.2.2"
+                    "version": "0.3.0"
                 ],
                 "capabilities": [
                     "experimentalApi": true
@@ -276,13 +324,28 @@ struct CodexLimitsReader {
         return (result["rateLimits"] as? [String: Any]) ?? result
     }
 
-    private static func parseLimits(from bucket: [String: Any]) -> CodexLimits {
+    private static func parseLimits(from bucket: [String: Any], result: [String: Any]) -> CodexLimits {
         CodexLimits(
             plan: bucket["planType"] as? String,
             primary: parseWindow(bucket["primary"], fallbackName: "5h"),
             secondary: parseWindow(bucket["secondary"], fallbackName: "weekly"),
+            credits: parseCredits(bucket["credits"], resetCredits: result["rateLimitResetCredits"]),
             updatedAt: Date(),
             error: nil
+        )
+    }
+
+    private static func parseCredits(_ value: Any?, resetCredits: Any?) -> CreditSummary? {
+        let credits = value as? [String: Any]
+        let resets = resetCredits as? [String: Any]
+        guard credits != nil || resets != nil else {
+            return nil
+        }
+        return CreditSummary(
+            balance: credits?["balance"] as? String,
+            hasCredits: bool(credits?["hasCredits"]),
+            unlimited: bool(credits?["unlimited"]),
+            availableResets: number(resets?["availableCount"])
         )
     }
 
@@ -323,6 +386,19 @@ struct CodexLimitsReader {
         }
         if let value = value as? String {
             return Int(value)
+        }
+        return nil
+    }
+
+    private static func bool(_ value: Any?) -> Bool? {
+        if let value = value as? Bool {
+            return value
+        }
+        if let value = value as? NSNumber {
+            return value.boolValue
+        }
+        if let value = value as? String {
+            return Bool(value)
         }
         return nil
     }
@@ -609,10 +685,187 @@ struct CodexLimitsResetTimesWidget: Widget {
     }
 }
 
+struct CodexCreditsWidgetView: View {
+    let entry: CodexLimitsEntry
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            header
+            if let error = entry.limits.error {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(4)
+            } else if let credits = entry.limits.credits {
+                Text("Credit balance")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text(credits.balanceText)
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(.blue)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                Divider()
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Available resets")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 8)
+                    Text(credits.resetCountText)
+                        .font(.title3.weight(.semibold).monospacedDigit())
+                }
+                Spacer(minLength: 0)
+                updatedAt
+            } else {
+                Text("credit details were not returned")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(4)
+            }
+        }
+        .padding(.vertical, 14)
+        .padding(.horizontal, 2)
+        .containerBackground(.background, for: .widget)
+    }
+
+    private var header: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text("Codex")
+                .font(.headline.weight(.semibold))
+            Spacer(minLength: 6)
+            Text("CREDITS")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.blue)
+        }
+    }
+
+    private var updatedAt: some View {
+        Text("Updated \(entry.limits.updatedAt, style: .time)")
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+    }
+}
+
+struct CodexCreditsWidget: Widget {
+    let kind = "CodexCreditsWidget"
+
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: kind, provider: CodexLimitsProvider()) { entry in
+            CodexCreditsWidgetView(entry: entry)
+        }
+        .configurationDisplayName("Codex Credits")
+        .description("Shows the Codex credit balance and available rate-limit resets.")
+        .supportedFamilies([.systemSmall])
+    }
+}
+
+struct CodexOverviewWidgetView: View {
+    let entry: CodexLimitsEntry
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            header
+            if let error = entry.limits.error {
+                Text(error)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(4)
+            } else {
+                HStack(alignment: .top, spacing: 14) {
+                    limits
+                    Divider()
+                    credits
+                }
+                Spacer(minLength: 0)
+                updatedAt
+            }
+        }
+        .padding(.vertical, 14)
+        .padding(.horizontal, 2)
+        .containerBackground(.background, for: .widget)
+    }
+
+    private var header: some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text("Codex")
+                .font(.headline.weight(.semibold))
+            Spacer(minLength: 6)
+            if let plan = entry.limits.plan {
+                Text(plan.uppercased())
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.blue)
+            }
+        }
+    }
+
+    private var limits: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let primary = entry.limits.primary {
+                LimitRow(window: primary, resetDisplayStyle: .relative)
+            }
+            if let secondary = entry.limits.secondary {
+                LimitRow(window: secondary, resetDisplayStyle: .relative)
+            }
+            if entry.limits.primary == nil && entry.limits.secondary == nil {
+                Text("limit details were not returned")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var credits: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Credits")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if let credits = entry.limits.credits {
+                Text(credits.balanceText)
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(.blue)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                Text("Available resets")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Text(credits.resetCountText)
+                    .font(.headline.weight(.semibold).monospacedDigit())
+            } else {
+                Text("Unavailable")
+                    .font(.headline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: 104, alignment: .leading)
+    }
+
+    private var updatedAt: some View {
+        Text("Updated \(entry.limits.updatedAt, style: .time)")
+            .font(.caption2)
+            .foregroundStyle(.secondary)
+    }
+}
+
+struct CodexOverviewWidget: Widget {
+    let kind = "CodexOverviewWidget"
+
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: kind, provider: CodexLimitsProvider()) { entry in
+            CodexOverviewWidgetView(entry: entry)
+        }
+        .configurationDisplayName("Codex Overview")
+        .description("Shows Codex limits, credit balance, and available resets.")
+        .supportedFamilies([.systemMedium])
+    }
+}
+
 @main
 struct CodexLimitsWidgetBundle: WidgetBundle {
     var body: some Widget {
         CodexLimitsWidget()
         CodexLimitsResetTimesWidget()
+        CodexCreditsWidget()
+        CodexOverviewWidget()
     }
 }

@@ -2,8 +2,8 @@
 
 ![preview](Resources/preview.jpeg)
 
-A native macOS app with a WidgetKit desktop widget that shows the remaining
-Codex limits without opening an interactive Codex CLI session.
+A native macOS app with WidgetKit desktop widgets that show Codex limits and
+credit details without opening an interactive Codex CLI session.
 
 The widget uses `codex app-server` and the `account/rateLimits/read` method, so
 it reads the same source of data that backs `/status` in the Codex CLI.
@@ -54,9 +54,10 @@ The script:
 - opens the host app.
 
 After installation, open the macOS widget gallery and search for `Codex Limits`.
-The app provides two square widgets: `Codex Limits`, which shows relative reset
-times, and `Codex Reset Times`, which shows the clock time or date when limits
-reset.[^gatekeeper]
+The app provides three square widgets: `Codex Limits`, which shows relative reset
+times; `Codex Reset Times`, which shows the clock time or date when limits reset;
+and `Codex Credits`, which shows the credit balance and available rate-limit
+resets. The wide `Codex Overview` widget shows all of those details together.[^gatekeeper]
 
 ## Authentication
 
