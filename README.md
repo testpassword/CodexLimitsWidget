@@ -15,6 +15,7 @@ endorsed by, or sponsored by OpenAI.**
 
 - `Sources/CodexLimitsHost.swift` - a small host app that syncs an auth snapshot.
 - `Sources/CodexLimitsWidget.swift` - the WidgetKit extension that reads and renders limits.
+- `Sources/WidgetStorage.swift` - shared access to the widget's local state.
 - `Resources` - `Info.plist`, entitlements, and the app/widget icon.
 - `codex-limits` - a CLI script for printing limits without the interactive TUI.
 - `build-widget.sh` - builds the `.app` bundle.
@@ -80,8 +81,33 @@ The refresh token is not copied.
 
 The widget asks WidgetKit to refresh its timeline every 5 minutes. macOS may
 delay or throttle widget updates, so this is a requested cadence rather than a
-strict timer. Opening the host app and pressing `Refresh Widget` forces an
-earlier timeline reload.
+strict timer. Opening the host app normally requests an earlier timeline reload.
+
+By default, HTTP 401 or 403 pauses polling across all four widgets. The widget keeps the
+last successful limits and credits for the same account and adds the error code
+to the original update time, for example `Updated 14:32 · 401`. If no data is
+cached, it shows `Updated — · 401`. The pause survives restarts.
+
+Press `Refresh Widget` in the host app to sync credentials and retry. Opening the
+app alone leaves the pause in place. Another 401 or 403 pauses polling again.
+
+Turn on `Retry automatically after 401 or 403` to resume a paused widget and
+keep trying on the normal refresh schedule. The last successful data and error
+code remain visible after a 401 or 403 in either mode. Turning retries off while
+the error is active stops further requests. The setting persists across restarts.
+
+## Test refresh behavior
+
+The tests use temporary storage and simulated responses. They do not contact
+the server.
+
+```sh
+mkdir -p build
+swiftc -D WIDGET_TESTS -parse-as-library -target arm64-apple-macosx14.0 \
+  Sources/WidgetStorage.swift Sources/CodexLimitsWidget.swift \
+  Tests/WidgetRefreshTests.swift -o build/WidgetRefreshTests
+build/WidgetRefreshTests
+```
 
 ## CLI
 

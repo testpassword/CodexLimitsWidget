@@ -24,6 +24,7 @@ swiftc \
   -O \
   -framework SwiftUI \
   -framework WidgetKit \
+  "$ROOT/Sources/WidgetStorage.swift" \
   "$ROOT/Sources/CodexLimitsHost.swift" \
   -o "$APP_MACOS/CodexLimits"
 swiftc \
@@ -35,6 +36,7 @@ swiftc \
   -framework WidgetKit \
   -Xlinker -e \
   -Xlinker _NSExtensionMain \
+  "$ROOT/Sources/WidgetStorage.swift" \
   "$ROOT/Sources/CodexLimitsWidget.swift" \
   -o "$EXT_MACOS/CodexLimitsWidgetExtension"
 codesign --force --sign - --entitlements "$ROOT/Resources/Widget.entitlements" "$EXT"

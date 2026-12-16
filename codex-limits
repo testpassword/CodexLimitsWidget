@@ -113,7 +113,7 @@ def call_rate_limits(codex_bin: str, timeout: float) -> tuple[dict[str, Any], li
             1,
             "initialize",
             {
-                "clientInfo": {"name": "codex-limits", "version": "0.3.0"},
+                "clientInfo": {"name": "codex-limits", "version": "0.4.0"},
                 "capabilities": {"experimentalApi": True},
             },
         )

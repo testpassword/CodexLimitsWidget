@@ -2,7 +2,7 @@ import Foundation
 import SwiftUI
 import WidgetKit
 
-struct LimitWindow {
+struct LimitWindow: Codable {
     let name: String
     let usedPercent: Int?
     let resetDate: Date?
@@ -15,7 +15,7 @@ struct LimitWindow {
     }
 }
 
-struct CreditSummary {
+struct CreditSummary: Codable {
     let balance: String?
     let hasCredits: Bool?
     let unlimited: Bool?
@@ -55,13 +55,22 @@ struct CreditSummary {
     }
 }
 
-struct CodexLimits {
+struct CodexLimits: Codable {
     let plan: String?
     let primary: LimitWindow?
     let secondary: LimitWindow?
     let credits: CreditSummary?
-    let updatedAt: Date
+    let updatedAt: Date?
     let error: String?
+    struct AuthFailure: Codable {
+        let status: Int
+        let isPaused: Bool
+    }
+    var authFailure: AuthFailure?
+
+    static func empty(error: String? = nil) -> CodexLimits {
+        CodexLimits(plan: nil, primary: nil, secondary: nil, credits: nil, updatedAt: nil, error: error)
+    }
 
     static let placeholder = CodexLimits(
         plan: "plus",
@@ -102,36 +111,71 @@ struct CodexLimitsProvider: TimelineProvider {
     }
 
     func getSnapshot(in context: Context, completion: @escaping (CodexLimitsEntry) -> Void) {
-        completion(CodexLimitsEntry(date: Date(), limits: CodexLimitsReader.read()))
+        DispatchQueue.global(qos: .utility).async {
+            completion(CodexLimitsEntry(date: Date(), limits: CodexLimitsReader.read()))
+        }
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<CodexLimitsEntry>) -> Void) {
         DispatchQueue.global(qos: .utility).async {
             let now = Date()
             let entry = CodexLimitsEntry(date: now, limits: CodexLimitsReader.read())
-            let nextRefresh = Calendar.current.date(byAdding: .minute, value: 5, to: now) ?? now.addingTimeInterval(300)
-            completion(Timeline(entries: [entry], policy: .after(nextRefresh)))
+            let policy: TimelineReloadPolicy = entry.limits.authFailure?.isPaused == true
+                ? .never : .after(now.addingTimeInterval(300))
+            completion(Timeline(entries: [entry], policy: policy))
         }
     }
 }
 
 struct CodexLimitsReader {
+    private struct CachedLimits: Codable {
+        let accountId: String
+        let limits: CodexLimits
+    }
+
     static func read() -> CodexLimits {
-        do {
-            let codexPath = try findCodex()
-            let result = try callCodexAppServer(codexPath: codexPath)
-            let bucket = pickCodexBucket(from: result)
-            return parseLimits(from: bucket, result: result)
-        } catch {
-            return CodexLimits(
-                plan: nil,
-                primary: nil,
-                secondary: nil,
-                credits: nil,
-                updatedAt: Date(),
-                error: String(describing: error)
-            )
+        read(storage: WidgetStorage(directory: widgetDirectory())) { auth in
+            let result = try callCodexAppServer(codexPath: findCodex(), auth: auth)
+            return parseLimits(from: pickCodexBucket(from: result), result: result)
         }
+    }
+
+    static func read(storage: WidgetStorage, fetch: (ChatGPTAuthTokens) throws -> CodexLimits) -> CodexLimits {
+        do {
+            return try storage.withLock {
+                let retry = try storage.automaticRetries()
+                let status = try storage.lastAuthStatus()
+                let auth = try? JSONDecoder().decode(ChatGPTAuthTokens.self, from: Data(contentsOf: storage.authURL))
+                if let status, !retry {
+                    return cachedLimits(storage: storage, accountId: auth?.accountId, status: status, paused: true)
+                }
+                guard let auth else { throw WidgetError.authUnavailable }
+                do {
+                    let limits = try fetch(auth)
+                    if status != nil { try storage.clearAuthFailure() }
+                    let cache = CachedLimits(accountId: auth.accountId, limits: limits)
+                    try? JSONEncoder().encode(cache).write(to: storage.cacheURL, options: .atomic)
+                    return limits
+                } catch WidgetError.authorization(let status) {
+                    try storage.recordAuthFailure(status: status)
+                    return cachedLimits(storage: storage, accountId: auth.accountId, status: status, paused: !retry)
+                }
+            }
+        } catch {
+            return .empty(error: String(describing: error))
+        }
+    }
+
+    private static func cachedLimits(
+        storage: WidgetStorage, accountId: String?, status: Int, paused: Bool
+    ) -> CodexLimits {
+        let cached = try? JSONDecoder().decode(CachedLimits.self, from: Data(contentsOf: storage.cacheURL))
+        var limits = CodexLimits.empty()
+        if let cached, cached.accountId == accountId {
+            limits = cached.limits
+        }
+        limits.authFailure = .init(status: status, isPaused: paused)
+        return limits
     }
 
     private static func findCodex() throws -> String {
@@ -150,7 +194,7 @@ struct CodexLimitsReader {
         throw WidgetError.codexNotFound
     }
 
-    private static func callCodexAppServer(codexPath: String) throws -> [String: Any] {
+    private static func callCodexAppServer(codexPath: String, auth: ChatGPTAuthTokens) throws -> [String: Any] {
         let codexHomeURL = try makeRuntimeCodexHome()
         let process = Process()
         let environment = codexEnvironment(codexHome: codexHomeURL.path)
@@ -183,21 +227,25 @@ struct CodexLimitsReader {
             "params": [
                 "clientInfo": [
                     "name": "codex-limits-widget",
-                    "version": "0.3.0"
+                    "version": "0.4.0"
                 ],
                 "capabilities": [
                     "experimentalApi": true
                 ]
             ]
         ], to: stdin.fileHandleForWriting)
-        _ = try reader.waitForMessage(id: 1, process: process, deadline: Date().addingTimeInterval(15))
+        let initialization = try reader.waitForMessage(id: 1, process: process, deadline: Date().addingTimeInterval(15))
+        if let error = initialization["error"] {
+            throw serverFailure(error)
+        }
         try writeJSON([
             "id": 2,
             "method": "account/rateLimits/read"
         ], to: stdin.fileHandleForWriting)
         var message = try reader.waitForMessage(id: 2, process: process, deadline: Date().addingTimeInterval(15))
-        if let error = message["error"], isCodexAccountAuthRequired(error) {
-            let auth = try readChatGPTAuthTokens()
+        if let error = message["error"] {
+            let failure = serverFailure(error)
+            guard case .serverError = failure, isCodexAccountAuthRequired(error) else { throw failure }
             try writeJSON([
                 "id": 3,
                 "method": "account/login/start",
@@ -214,7 +262,7 @@ struct CodexLimitsReader {
                 deadline: Date().addingTimeInterval(15)
             )
             if let loginError = loginMessage["error"] {
-                throw WidgetError.serverError(serverErrorDescription(loginError))
+                throw serverFailure(loginError)
             }
             try writeJSON([
                 "id": 4,
@@ -223,7 +271,7 @@ struct CodexLimitsReader {
             message = try reader.waitForMessage(id: 4, process: process, deadline: Date().addingTimeInterval(15))
         }
         if let error = message["error"] {
-            throw WidgetError.serverError(serverErrorDescription(error))
+            throw serverFailure(error)
         }
         if let result = message["result"] as? [String: Any] {
             return result
@@ -274,27 +322,37 @@ struct CodexLimitsReader {
         return String(describing: error)
     }
 
-    private static func readChatGPTAuthTokens() throws -> ChatGPTAuthTokens {
-        let authURL = authSnapshotURL()
-        guard let data = try? Data(contentsOf: authURL) else {
-            throw WidgetError.authUnavailable
+    static func serverFailure(_ error: Any) -> WidgetError {
+        let message = serverErrorDescription(error)
+        if let status = authStatus(in: error) {
+            return .authorization(status)
         }
-        guard
-            let auth = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-            let accessToken = auth["accessToken"] as? String,
-            let accountId = auth["accountId"] as? String,
-            let planType = auth["planType"] as? String
-        else {
-            throw WidgetError.authUnavailable
-        }
-        return ChatGPTAuthTokens(
-            accessToken: accessToken,
-            accountId: accountId,
-            planType: planType
-        )
+        return .serverError(message)
     }
 
-    private static func authSnapshotURL() -> URL {
+    private static func authStatus(in value: Any) -> Int? {
+        if let fields = value as? [String: Any] {
+            for key in ["httpStatusCode", "http_status_code", "statusCode", "status_code", "status", "code"] {
+                if let status = number(fields[key]), status == 401 || status == 403 {
+                    return status
+                }
+            }
+            for key in ["message", "data", "error", "details"] {
+                if let nested = fields[key], let status = authStatus(in: nested) {
+                    return status
+                }
+            }
+        } else if let text = value as? String {
+            // Avoid treating arbitrary request IDs or counts as HTTP errors.
+            let pattern = #"(?i)(?:^\s*|\b(?:http(?:/\d(?:\.\d)?)?|status(?:[ _-]?code)?|error|code)\b[\s:=]*)(401|403)\b|\b(401|403)\s+(?:unauthorized|forbidden)\b"#
+            if let range = text.range(of: pattern, options: .regularExpression) {
+                return text[range].contains("401") ? 401 : 403
+            }
+        }
+        return nil
+    }
+
+    private static func widgetDirectory() -> URL {
         let applicationSupportURL = FileManager.default.urls(
             for: .applicationSupportDirectory,
             in: .userDomainMask
@@ -303,7 +361,6 @@ struct CodexLimitsReader {
             .appendingPathComponent("Application Support", isDirectory: true)
         return applicationSupportURL
             .appendingPathComponent("CodexLimits", isDirectory: true)
-            .appendingPathComponent("external-auth.json")
     }
 
     private static func writeJSON(_ object: [String: Any], to handle: FileHandle) throws {
@@ -404,12 +461,6 @@ struct CodexLimitsReader {
     }
 }
 
-struct ChatGPTAuthTokens {
-    let accessToken: String
-    let accountId: String
-    let planType: String
-}
-
 final class JSONLineReader {
     private let stdout: FileHandle
     private let stderr: FileHandle
@@ -506,6 +557,7 @@ enum WidgetError: Error, CustomStringConvertible {
     case invalidAuthToken
     case invalidOutput
     case missingRateLimits
+    case authorization(Int)
     case serverError(String)
     case timeout
 
@@ -521,11 +573,34 @@ enum WidgetError: Error, CustomStringConvertible {
             return "invalid codex output"
         case .missingRateLimits:
             return "rate limits were not returned"
+        case .authorization(let status):
+            return String(status)
         case .serverError(let message):
             return message
         case .timeout:
             return "codex request timed out"
         }
+    }
+}
+
+struct UpdateLabel: View {
+    let limits: CodexLimits
+
+    var body: some View {
+        HStack(spacing: 3) {
+            if let date = limits.updatedAt {
+                Text("Updated \(date, style: .time)")
+            } else {
+                Text("Updated —")
+            }
+            if let status = limits.authFailure?.status {
+                Text(verbatim: "· \(status)")
+            }
+        }
+        .font(.caption2)
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+        .minimumScaleFactor(0.75)
     }
 }
 
@@ -550,9 +625,7 @@ struct CodexLimitsWidgetView: View {
                     LimitRow(window: secondary, resetDisplayStyle: resetDisplayStyle)
                 }
                 Spacer(minLength: 0)
-                Text("Updated \(entry.limits.updatedAt, style: .time)")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                UpdateLabel(limits: entry.limits)
             }
         }
         .padding(.vertical, 14)
@@ -715,7 +788,10 @@ struct CodexCreditsWidgetView: View {
                         .font(.title3.weight(.semibold).monospacedDigit())
                 }
                 Spacer(minLength: 0)
-                updatedAt
+                UpdateLabel(limits: entry.limits)
+            } else if entry.limits.authFailure?.status != nil {
+                Spacer(minLength: 0)
+                UpdateLabel(limits: entry.limits)
             } else {
                 Text("credit details were not returned")
                     .font(.caption)
@@ -737,12 +813,6 @@ struct CodexCreditsWidgetView: View {
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(.blue)
         }
-    }
-
-    private var updatedAt: some View {
-        Text("Updated \(entry.limits.updatedAt, style: .time)")
-            .font(.caption2)
-            .foregroundStyle(.secondary)
     }
 }
 
@@ -771,13 +841,15 @@ struct CodexOverviewWidgetView: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(4)
             } else {
-                HStack(alignment: .top, spacing: 14) {
-                    limits
-                    Divider()
-                    credits
+                if entry.limits.updatedAt != nil {
+                    HStack(alignment: .top, spacing: 14) {
+                        limits
+                        Divider()
+                        credits
+                    }
                 }
                 Spacer(minLength: 0)
-                updatedAt
+                UpdateLabel(limits: entry.limits)
             }
         }
         .padding(.vertical, 14)
@@ -839,12 +911,6 @@ struct CodexOverviewWidgetView: View {
         }
         .frame(width: 104, alignment: .leading)
     }
-
-    private var updatedAt: some View {
-        Text("Updated \(entry.limits.updatedAt, style: .time)")
-            .font(.caption2)
-            .foregroundStyle(.secondary)
-    }
 }
 
 struct CodexOverviewWidget: Widget {
@@ -860,7 +926,9 @@ struct CodexOverviewWidget: Widget {
     }
 }
 
+#if !WIDGET_TESTS
 @main
+#endif
 struct CodexLimitsWidgetBundle: WidgetBundle {
     var body: some Widget {
         CodexLimitsWidget()

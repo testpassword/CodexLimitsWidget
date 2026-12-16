@@ -4,10 +4,18 @@ import Foundation
 import SwiftUI
 import WidgetKit
 
+final class HostAppDelegate: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        true
+    }
+}
+
 @main
 struct CodexLimitsHostApp: App {
+    @NSApplicationDelegateAdaptor(HostAppDelegate.self) private var appDelegate
+
     var body: some Scene {
-        WindowGroup {
+        Window("Codex Limits", id: "main") {
             HostView()
         }
         .windowResizability(.contentSize)
@@ -36,11 +44,11 @@ enum AboutPanel {
     }
 
     private static var appVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.3.0"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.4.0"
     }
 
     private static var buildVersion: String {
-        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "5"
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "6"
     }
 
     private static var credits: NSAttributedString {
@@ -65,31 +73,100 @@ enum AboutPanel {
 }
 
 struct HostView: View {
-    @State private var status = "Preparing widget..."
+    // Use the property wrapper with Command Line Tools, which lack the State macro.
+    private typealias ViewState<Value> = SwiftUI.State<Value>
+    @ViewState private var status = "Preparing widget..."
+    @ViewState private var automaticRetries = false
+    @ViewState private var busy = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Codex Limits")
-                .font(.title2.weight(.semibold))
-            Text(status)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Button("Refresh Widget") {
-                refreshWidget()
+            HStack(spacing: 12) {
+                Text(status)
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                if #available(macOS 26.0, *) {
+                    refreshButton.buttonStyle(.glass)
+                } else {
+                    refreshButton.buttonStyle(.borderedProminent)
+                }
             }
-            .buttonStyle(.borderedProminent)
+            Divider()
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(retryLabel)
+                    Spacer()
+                    Toggle(retryLabel, isOn: Binding(
+                        get: { automaticRetries },
+                        set: { enabled in
+                            busy = true
+                            Task { await setAutomaticRetries(enabled) }
+                        }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                }
+                Text("Leave this off to avoid unnecessary server requests when your VPN is off in an unsupported country. Use Refresh Widget to try again.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
+        .disabled(busy)
         .padding(24)
         .frame(width: 420, alignment: .leading)
         .task {
-            refreshWidget()
+            await refreshWidget(manual: false)
         }
     }
 
-    private func refreshWidget() {
+    private let retryLabel = "Retry automatically after 401 or 403"
+
+    private var refreshButton: some View {
+        Button {
+            busy = true
+            Task { await refreshWidget(manual: true) }
+        } label: {
+            Label("Refresh Widget", systemImage: "arrow.clockwise")
+                .labelStyle(.titleAndIcon)
+        }
+        .controlSize(.large)
+        .fixedSize()
+    }
+
+    private func setAutomaticRetries(_ enabled: Bool) async {
+        defer { busy = false }
         do {
-            let updatedAt = try AuthSnapshotWriter.write()
+            let lastStatus = try await WidgetHost.setAutomaticRetries(enabled)
+            automaticRetries = enabled
+            if let lastStatus, !enabled {
+                status = pauseMessage(lastStatus)
+            } else if lastStatus != nil {
+                WidgetCenter.shared.reloadAllTimelines()
+                status = "Automatic retries enabled. Refresh requested."
+            } else {
+                status = enabled ? "Automatic retries enabled." : "Automatic retries disabled."
+            }
+        } catch {
+            status = String(describing: error)
+        }
+    }
+
+    private func pauseMessage(_ code: Int) -> String {
+        "Updates paused (\(code)). Press Refresh Widget to retry."
+    }
+
+    private func refreshWidget(manual: Bool) async {
+        defer { busy = false }
+        do {
+            automaticRetries = try WidgetHost.storage().automaticRetries()
+            let (updatedAt, pausedStatus) = try await WidgetHost.write(manual: manual)
+            if let pausedStatus {
+                status = pauseMessage(pausedStatus)
+                return
+            }
             WidgetCenter.shared.reloadAllTimelines()
             status = "Widget auth synced at \(DateFormatter.localizedString(from: updatedAt, dateStyle: .none, timeStyle: .short))"
         } catch {
@@ -98,32 +175,20 @@ struct HostView: View {
     }
 }
 
-enum AuthSnapshotWriter {
-    static func write() throws -> Date {
+enum WidgetHost {
+    static func storage() throws -> WidgetStorage {
+        WidgetStorage(directory: try widgetDirectory())
+    }
+
+    static func setAutomaticRetries(_ enabled: Bool) async throws -> Int? {
+        try storage().setAutomaticRetries(enabled)
+    }
+
+    static func write(manual: Bool) async throws -> (Date, Int?) {
         let auth = try readCodexAuth()
         let updatedAt = Date()
-        let destination = try authSnapshotURL()
-        let directory = destination.deletingLastPathComponent()
-        try FileManager.default.createDirectory(
-            at: directory,
-            withIntermediateDirectories: true
-        )
-        let payload: [String: Any] = [
-            "accessToken": auth.accessToken,
-            "accountId": auth.accountId,
-            "planType": auth.planType,
-            "updatedAt": Int(updatedAt.timeIntervalSince1970)
-        ]
-        let data = try JSONSerialization.data(
-            withJSONObject: payload,
-            options: [.prettyPrinted, .sortedKeys]
-        )
-        try data.write(to: destination, options: [.atomic])
-        try? FileManager.default.setAttributes(
-            [.posixPermissions: 0o600],
-            ofItemAtPath: destination.path
-        )
-        return updatedAt
+        let pausedStatus = try storage().syncAuth(auth, updatedAt: updatedAt, manual: manual)
+        return (updatedAt, pausedStatus)
     }
 
     private static func readCodexAuth() throws -> ChatGPTAuthTokens {
@@ -151,7 +216,7 @@ enum AuthSnapshotWriter {
         )
     }
 
-    private static func authSnapshotURL() throws -> URL {
+    private static func widgetDirectory() throws -> URL {
         let widgetIdentifier = try widgetExtensionBundleIdentifier()
         let libraryURL = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: realHomeDirectory(), isDirectory: true)
@@ -163,7 +228,6 @@ enum AuthSnapshotWriter {
             .appendingPathComponent("Library", isDirectory: true)
             .appendingPathComponent("Application Support", isDirectory: true)
             .appendingPathComponent("CodexLimits", isDirectory: true)
-            .appendingPathComponent("external-auth.json")
     }
 
     private static func widgetExtensionBundleIdentifier() throws -> String {
@@ -216,12 +280,6 @@ enum AuthSnapshotWriter {
         }
         return planType
     }
-}
-
-struct ChatGPTAuthTokens {
-    let accessToken: String
-    let accountId: String
-    let planType: String
 }
 
 enum HostError: Error, CustomStringConvertible {
