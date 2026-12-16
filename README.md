@@ -142,6 +142,11 @@ If the widget appears but does not show limits:
 ./install-widget.sh
 ```
 
+## Contributors
+
+- [Artemy Kulbako](https://github.com/testpassword) maintains Codex Limits.
+- [OpenAI Codex](https://github.com/openai/codex) contributed code, tests, and Russian localization for version 0.4.0.
+
 ## License
 
 The source code is licensed under the MIT License. See [LICENSE](LICENSE).

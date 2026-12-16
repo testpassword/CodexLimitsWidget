@@ -52,14 +52,16 @@ enum AboutPanel {
     }
 
     private static var credits: NSAttributedString {
+        let description = String(localized: "A native macOS widget for Codex CLI limits.")
+        let repository = String(localized: "GitHub Repository")
         let body = NSMutableAttributedString(
-            string: "A native macOS widget for Codex CLI limits.\n\nGitHub Repository",
+            string: "\(description)\n\n\(repository)",
             attributes: [
                 .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
                 .foregroundColor: NSColor.secondaryLabelColor
             ]
         )
-        let repositoryRange = (body.string as NSString).range(of: "GitHub Repository")
+        let repositoryRange = (body.string as NSString).range(of: repository)
         body.addAttributes(
             [
                 .link: repositoryURL,
@@ -75,7 +77,7 @@ enum AboutPanel {
 struct HostView: View {
     // Use the property wrapper with Command Line Tools, which lack the State macro.
     private typealias ViewState<Value> = SwiftUI.State<Value>
-    @ViewState private var status = "Preparing widget..."
+    @ViewState private var status = String(localized: "Preparing widget...")
     @ViewState private var automaticRetries = false
     @ViewState private var busy = true
 
@@ -122,7 +124,7 @@ struct HostView: View {
         }
     }
 
-    private let retryLabel = "Retry automatically after 401 or 403"
+    private let retryLabel = String(localized: "Retry automatically after 401 or 403")
 
     private var refreshButton: some View {
         Button {
@@ -145,9 +147,9 @@ struct HostView: View {
                 status = pauseMessage(lastStatus)
             } else if lastStatus != nil {
                 WidgetCenter.shared.reloadAllTimelines()
-                status = "Automatic retries enabled. Refresh requested."
+                status = String(localized: "Automatic retries enabled. Refresh requested.")
             } else {
-                status = enabled ? "Automatic retries enabled." : "Automatic retries disabled."
+                status = enabled ? String(localized: "Automatic retries enabled.") : String(localized: "Automatic retries disabled.")
             }
         } catch {
             status = String(describing: error)
@@ -155,7 +157,7 @@ struct HostView: View {
     }
 
     private func pauseMessage(_ code: Int) -> String {
-        "Updates paused (\(code)). Press Refresh Widget to retry."
+        String(localized: "Updates paused (\(String(code))). Press Refresh Widget to retry.")
     }
 
     private func refreshWidget(manual: Bool) async {
@@ -168,7 +170,8 @@ struct HostView: View {
                 return
             }
             WidgetCenter.shared.reloadAllTimelines()
-            status = "Widget auth synced at \(DateFormatter.localizedString(from: updatedAt, dateStyle: .none, timeStyle: .short))"
+            let time = DateFormatter.localizedString(from: updatedAt, dateStyle: .none, timeStyle: .short)
+            status = String(localized: "Widget auth synced at \(time)")
         } catch {
             status = String(describing: error)
         }
@@ -290,11 +293,11 @@ enum HostError: Error, CustomStringConvertible {
     var description: String {
         switch self {
         case .authUnavailable:
-            return "Codex auth is unavailable. Run `codex login` first."
+            return String(localized: "Codex auth is unavailable. Run `codex login` first.")
         case .invalidAuthToken:
-            return "Codex auth token is invalid. Run `codex login` again."
+            return String(localized: "Codex auth token is invalid. Run `codex login` again.")
         case .widgetExtensionUnavailable:
-            return "Codex Limits widget extension is unavailable. Reinstall the app."
+            return String(localized: "Codex Limits widget extension is unavailable. Reinstall the app.")
         }
     }
 }

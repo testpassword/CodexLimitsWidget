@@ -1,0 +1,15 @@
+"About Codex Limits" = "О программе Codex Limits";
+"A native macOS widget for Codex CLI limits." = "Виджет для macOS, который показывает лимиты Codex CLI.";
+"GitHub Repository" = "Репозиторий на GitHub";
+"Refresh Widget" = "Обновить виджет";
+"Leave this off to avoid unnecessary server requests when your VPN is off in an unsupported country. Use Refresh Widget to try again." = "В неподдерживаемых странах оставьте автоповтор выключенным, чтобы не отправлять лишние запросы на сервер при отключённом VPN. Для повторной попытки нажмите «Обновить виджет».";
+"Updates paused (%@). Press Refresh Widget to retry." = "Обновления приостановлены (%@). Нажмите «Обновить виджет», чтобы повторить попытку.";
+"Widget auth synced at %@" = "Доступ обновлён в %@";
+"Preparing widget..." = "Подготовка виджета…";
+"Retry automatically after 401 or 403" = "Автоповтор при ошибках 401 и 403";
+"Automatic retries enabled. Refresh requested." = "Автоповтор включён. Запрошено обновление.";
+"Automatic retries enabled." = "Автоповтор включён.";
+"Automatic retries disabled." = "Автоповтор выключен.";
+"Codex auth is unavailable. Run `codex login` first." = "Нет данных для входа в Codex. Выполните команду codex login.";
+"Codex auth token is invalid. Run `codex login` again." = "Токен Codex недействителен. Снова выполните команду codex login.";
+"Codex Limits widget extension is unavailable. Reinstall the app." = "Расширение виджета Codex Limits недоступно. Переустановите приложение.";

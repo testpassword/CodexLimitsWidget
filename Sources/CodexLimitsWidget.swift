@@ -7,6 +7,22 @@ struct LimitWindow: Codable {
     let usedPercent: Int?
     let resetDate: Date?
 
+    // Localize cached window names at display time, even while polling is paused.
+    var displayName: String {
+        if name == "weekly" { return String(localized: "weekly") }
+        guard let unit = name.last, let amount = Int(name.dropLast()) else { return name }
+        return Self.duration(amount, unit: String(unit))
+    }
+
+    static func duration(_ amount: Int, unit: String) -> String {
+        switch unit {
+        case "d": return String(localized: "\(String(amount))d")
+        case "h": return String(localized: "\(String(amount))h")
+        case "m": return String(localized: "\(String(amount))m")
+        default: return "\(amount)\(unit)"
+        }
+    }
+
     var remainingPercent: Int? {
         guard let usedPercent else {
             return nil
@@ -32,7 +48,7 @@ struct CreditSummary: Codable {
 
     var balanceText: String {
         if unlimited == true {
-            return "Unlimited"
+            return String(localized: "Unlimited")
         }
         if let balance, !balance.isEmpty {
             let numericBalance = balance.filter { $0.isNumber || $0 == "." || $0 == "-" }
@@ -42,14 +58,14 @@ struct CreditSummary: Codable {
             return balance
         }
         if hasCredits == false {
-            return "No credits"
+            return String(localized: "No credits")
         }
-        return "Unavailable"
+        return String(localized: "Unavailable")
     }
 
     var resetCountText: String {
         guard let availableResets else {
-            return "Unavailable"
+            return String(localized: "Unavailable")
         }
         return "\(availableResets)"
     }
@@ -564,21 +580,21 @@ enum WidgetError: Error, CustomStringConvertible {
     var description: String {
         switch self {
         case .authUnavailable:
-            return "open Codex Limits to sync auth"
+            return String(localized: "open Codex Limits to sync auth")
         case .codexNotFound:
-            return "codex was not found"
+            return String(localized: "codex was not found")
         case .invalidAuthToken:
-            return "codex auth token is invalid"
+            return String(localized: "codex auth token is invalid")
         case .invalidOutput:
-            return "invalid codex output"
+            return String(localized: "invalid codex output")
         case .missingRateLimits:
-            return "rate limits were not returned"
+            return String(localized: "rate limits were not returned")
         case .authorization(let status):
             return String(status)
         case .serverError(let message):
             return message
         case .timeout:
-            return "codex request timed out"
+            return String(localized: "codex request timed out")
         }
     }
 }
@@ -588,10 +604,11 @@ struct UpdateLabel: View {
 
     var body: some View {
         HStack(spacing: 3) {
+            Text("Updated")
             if let date = limits.updatedAt {
-                Text("Updated \(date, style: .time)")
+                Text(date, style: .time)
             } else {
-                Text("Updated —")
+                Text(verbatim: "—")
             }
             if let status = limits.authFailure?.status {
                 Text(verbatim: "· \(status)")
@@ -654,7 +671,7 @@ struct LimitRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline) {
-                Text(window.name)
+                Text(window.displayName)
                     .font(.caption.weight(.semibold))
                 Spacer(minLength: 8)
                 Text(percentText)
@@ -668,15 +685,17 @@ struct LimitRow: View {
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
         }
     }
 
     private var percentText: String {
         if let remaining = window.remainingPercent {
-            return "\(remaining)% left"
+            let percent = "\(remaining)%"
+            return String(localized: "\(percent) left")
         }
-        return "unknown"
+        return String(localized: "unknown")
     }
 
     private var progressValue: Double {
@@ -699,15 +718,15 @@ struct LimitRow: View {
     private func resetText(for date: Date) -> String {
         switch resetDisplayStyle {
         case .relative:
-            return "resets in \(relativeResetText(until: date))"
+            return String(localized: "resets in \(relativeResetText(until: date))")
         case .absolute:
             let formatter = DateFormatter()
             if Calendar.current.isDate(date, inSameDayAs: Date()) {
                 formatter.setLocalizedDateFormatFromTemplate("HH:mm")
-                return "resets at \(formatter.string(from: date))"
+                return String(localized: "resets at \(formatter.string(from: date))")
             }
             formatter.dateFormat = "dd.MM HH:mm"
-            return "resets \(formatter.string(from: date))"
+            return String(localized: "resets \(formatter.string(from: date))")
         }
     }
 
@@ -716,19 +735,9 @@ struct LimitRow: View {
         let days = seconds / 86_400
         let hours = (seconds % 86_400) / 3_600
         let minutes = (seconds % 3_600) / 60
-        if days > 0 {
-            if hours > 0 {
-                return "\(days)d \(hours)h"
-            }
-            return "\(days)d"
-        }
-        if hours > 0 {
-            if minutes > 0 {
-                return "\(hours)h \(minutes)m"
-            }
-            return "\(hours)h"
-        }
-        return "\(minutes)m"
+        let parts = days > 0 ? [(days, "d"), (hours, "h")] : [(hours, "h"), (minutes, "m")]
+        let duration = parts.filter { $0.0 > 0 }.map { LimitWindow.duration($0.0, unit: $0.1) }
+        return duration.isEmpty ? LimitWindow.duration(0, unit: "m") : duration.joined(separator: " ")
     }
 }
 

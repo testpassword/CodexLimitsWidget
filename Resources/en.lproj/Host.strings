@@ -1,0 +1,15 @@
+"About Codex Limits" = "About Codex Limits";
+"A native macOS widget for Codex CLI limits." = "A native macOS widget for Codex CLI limits.";
+"GitHub Repository" = "GitHub Repository";
+"Refresh Widget" = "Refresh Widget";
+"Leave this off to avoid unnecessary server requests when your VPN is off in an unsupported country. Use Refresh Widget to try again." = "Leave this off to avoid unnecessary server requests when your VPN is off in an unsupported country. Use Refresh Widget to try again.";
+"Updates paused (%@). Press Refresh Widget to retry." = "Updates paused (%@). Press Refresh Widget to retry.";
+"Widget auth synced at %@" = "Widget auth synced at %@";
+"Preparing widget..." = "Preparing widget...";
+"Retry automatically after 401 or 403" = "Retry automatically after 401 or 403";
+"Automatic retries enabled. Refresh requested." = "Automatic retries enabled. Refresh requested.";
+"Automatic retries enabled." = "Automatic retries enabled.";
+"Automatic retries disabled." = "Automatic retries disabled.";
+"Codex auth is unavailable. Run `codex login` first." = "Codex auth is unavailable. Run `codex login` first.";
+"Codex auth token is invalid. Run `codex login` again." = "Codex auth token is invalid. Run `codex login` again.";
+"Codex Limits widget extension is unavailable. Reinstall the app." = "Codex Limits widget extension is unavailable. Reinstall the app.";

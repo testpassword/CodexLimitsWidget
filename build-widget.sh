@@ -17,6 +17,12 @@ cp "$ROOT/Resources/AppInfo.plist" "$APP_CONTENTS/Info.plist"
 cp "$ROOT/Resources/WidgetInfo.plist" "$EXT_CONTENTS/Info.plist"
 cp "$ROOT/Resources/CodexLimits.icns" "$APP_RESOURCES/CodexLimits.icns"
 cp "$ROOT/Resources/CodexLimits.icns" "$EXT_RESOURCES/CodexLimits.icns"
+for language in en ru; do
+  locale_dir="$language.lproj"
+  mkdir -p "$APP_RESOURCES/$locale_dir" "$EXT_RESOURCES/$locale_dir"
+  cp "$ROOT/Resources/$locale_dir/Host.strings" "$APP_RESOURCES/$locale_dir/Localizable.strings"
+  cp "$ROOT/Resources/$locale_dir/Widget.strings" "$EXT_RESOURCES/$locale_dir/Localizable.strings"
+done
 printf "APPL????" > "$APP_CONTENTS/PkgInfo"
 swiftc \
   -target arm64-apple-macosx14.0 \
